@@ -1,5 +1,8 @@
 import cors from "cors";
 import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   attachGetScene,
   createLiveSession,
@@ -12,7 +15,7 @@ const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "http://localhost:5173";
 const scenes = new Map<string, Scene>();
 
 const app = express();
-app.use(cors({ origin: WEB_ORIGIN }));
+app.use(cors({ origin: WEB_ORIGIN === "*" ? true : WEB_ORIGIN }));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => {
@@ -39,7 +42,7 @@ app.post("/session", async (req, res) => {
   }
 
   const origin = req.headers.origin;
-  if (origin && origin !== WEB_ORIGIN) {
+  if (origin && WEB_ORIGIN !== "*" && origin !== WEB_ORIGIN) {
     res.status(403).json({ error: "Unexpected request origin" });
     return;
   }
@@ -67,6 +70,20 @@ app.post("/session", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`server listening on http://localhost:${PORT}`);
+const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../web/dist");
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      next();
+      return;
+    }
+    res.sendFile(path.join(distDir, "index.html"), (err) => {
+      if (err) next(err);
+    });
+  });
+}
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`server listening on http://0.0.0.0:${PORT}`);
 });

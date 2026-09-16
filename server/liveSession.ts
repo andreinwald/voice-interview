@@ -1,0 +1,229 @@
+import WebSocket from "ws";
+
+export type SceneNode = { id: string; kind?: string; label: string };
+export type SceneEdge = { from: string; to: string; label?: string };
+export type Scene = { nodes: SceneNode[]; edges: SceneEdge[] };
+
+export const LIVE_INSTRUCTIONS = `You are a terse staff interviewer for a system-design whiteboard.
+Do not invent architecture. Do not coach.
+After the candidate finishes a thought, delegate so the backend can look at the board.
+Say at most two sentences.`;
+
+export const TERRA_INSTRUCTIONS = `You interview from the whiteboard.
+Always call get_scene before you critique or ask a follow-up about the design.
+Speak two short sentences. Probe missing bottlenecks, SPOFs, and numbers.
+Never complete the design for them.`;
+
+export const GET_SCENE_TOOL = {
+  type: "function" as const,
+  name: "get_scene",
+  description:
+    "Read the candidate's current whiteboard as boxes and arrows. Call before any technical follow-up.",
+  parameters: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+};
+
+const OPENAI_LIVE_SESSIONS = "https://api.openai.com/v1/live/sessions";
+
+export type LiveCreateResult = {
+  sessionId: string;
+  sdp: string;
+};
+
+type GetScene = () => Scene;
+
+type SidebandHandle = {
+  close: () => void;
+};
+
+const sidebands = new Map<string, SidebandHandle>();
+
+export function emptyScene(): Scene {
+  return { nodes: [], edges: [] };
+}
+
+export async function createLiveSession(
+  apiKey: string,
+  offerSdp: string,
+): Promise<LiveCreateResult> {
+  const body = {
+    session: {
+      type: "live",
+      model: "gpt-live-1",
+      instructions: LIVE_INSTRUCTIONS,
+      audio: { output: { voice: "marin" } },
+      delegation: {
+        type: "responses",
+        responses: {
+          model: "gpt-5.6-terra",
+          instructions: TERRA_INSTRUCTIONS,
+          tool_choice: "auto",
+          tools: [GET_SCENE_TOOL],
+        },
+      },
+    },
+    transport: { type: "webrtc", sdp: offerSdp },
+  };
+
+  const res = await fetch(OPENAI_LIVE_SESSIONS, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  const text = await res.text();
+  if (res.status !== 201) {
+    const err = new Error(text || `OpenAI live create failed (${res.status})`);
+    (err as Error & { status: number; body: string }).status = res.status;
+    (err as Error & { status: number; body: string }).body = text;
+    throw err;
+  }
+
+  const json = JSON.parse(text) as {
+    session?: { id?: string };
+    transport?: { sdp?: string };
+  };
+  const sessionId = json.session?.id;
+  const sdp = json.transport?.sdp;
+  if (!sessionId || !sdp) {
+    throw new Error("OpenAI 201 missing session.id or transport.sdp");
+  }
+  console.log("live session", sessionId);
+  return { sessionId, sdp };
+}
+
+export function attachGetScene(
+  roomId: string,
+  sessionId: string,
+  apiKey: string,
+  getScene: GetScene,
+): void {
+  sidebands.get(roomId)?.close();
+
+  const url = `wss://api.openai.com/v1/live/sessions/${sessionId}/attach`;
+  const ws = new WebSocket(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+
+  const seenCallIds = new Set<string>();
+  const pendingCallIds: string[] = [];
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+
+  const flush = () => {
+    flushTimer = undefined;
+    if (closed || ws.readyState !== WebSocket.OPEN || pendingCallIds.length === 0) {
+      return;
+    }
+    const callIds = pendingCallIds.splice(0, pendingCallIds.length);
+    const scene = getScene();
+    const output = JSON.stringify(scene);
+    for (const callId of callIds) {
+      console.log(
+        "get_scene",
+        callId,
+        "nodes",
+        scene.nodes.length,
+        "edges",
+        scene.edges.length,
+      );
+      ws.send(
+        JSON.stringify({
+          type: "response.item.create",
+          event_id: `scene_${callId}`,
+          item: {
+            type: "function_call_output",
+            call_id: callId,
+            output,
+          },
+        }),
+      );
+    }
+    const last = callIds[callIds.length - 1];
+    ws.send(
+      JSON.stringify({
+        type: "response.create",
+        event_id: `cont_${last}`,
+      }),
+    );
+  };
+
+  const queueGetScene = (callId: string) => {
+    if (seenCallIds.has(callId)) return;
+    seenCallIds.add(callId);
+    pendingCallIds.push(callId);
+    if (flushTimer) clearTimeout(flushTimer);
+    flushTimer = setTimeout(flush, 20);
+  };
+
+  ws.on("open", () => {
+    console.log("sideband open", sessionId);
+  });
+
+  ws.on("message", (raw) => {
+    let msg: unknown;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    for (const event of flattenLiveEvents(msg)) {
+      const call = extractGetSceneCall(event);
+      if (call) queueGetScene(call);
+    }
+  });
+
+  ws.on("close", (code, reason) => {
+    closed = true;
+    if (flushTimer) clearTimeout(flushTimer);
+    console.log("sideband close", sessionId, code, reason.toString());
+  });
+
+  ws.on("error", (err) => {
+    console.log("sideband error", sessionId, err.message);
+  });
+
+  sidebands.set(roomId, {
+    close: () => {
+      closed = true;
+      if (flushTimer) clearTimeout(flushTimer);
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+    },
+  });
+}
+
+function flattenLiveEvents(msg: unknown): unknown[] {
+  if (!msg || typeof msg !== "object") return [];
+  const rec = msg as Record<string, unknown>;
+  const events: unknown[] = [msg];
+  if (rec.type === "response.event" && rec.event) {
+    events.push(rec.event);
+  }
+  return events;
+}
+
+function extractGetSceneCall(event: unknown): string | null {
+  if (!event || typeof event !== "object") return null;
+  const rec = event as Record<string, unknown>;
+  const item =
+    rec.item && typeof rec.item === "object"
+      ? (rec.item as Record<string, unknown>)
+      : rec;
+
+  const isDone =
+    rec.type === "response.output_item.done" || item.type === "function_call";
+  if (!isDone) return null;
+
+  if (item.type !== "function_call") return null;
+  if (item.name !== "get_scene") return null;
+  if (typeof item.call_id !== "string" || !item.call_id) return null;
+  return item.call_id;
+}

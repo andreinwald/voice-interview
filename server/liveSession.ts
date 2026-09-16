@@ -59,7 +59,7 @@ export async function createLiveSession(
       delegation: {
         type: "responses",
         responses: {
-          model: "gpt-5.6-terra",
+          model: "gpt-5.6-luna",
           instructions: TERRA_INSTRUCTIONS,
           tool_choice: "auto",
           tools: [GET_SCENE_TOOL],

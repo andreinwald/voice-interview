@@ -18,7 +18,7 @@ export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [remaining, setRemaining] = useState(DURATION_SEC);
-  const { status, error, lines, start, hangup } = useLive();
+  const { status, error, inputNote, lines, start, hangup } = useLive();
   const live = status === "live" || status === "connecting";
 
   useSceneSync(editor, roomId, live, setSyncedAt);
@@ -61,6 +61,7 @@ export function App() {
             Hang up
           </button>
         </div>
+        {inputNote ? <div className="meta">{inputNote}</div> : null}
         {error ? <div className="error">{error}</div> : null}
         <div className="sync">
           board synced{" "}

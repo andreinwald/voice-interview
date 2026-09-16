@@ -31,7 +31,7 @@ cd server && OPENAI_API_KEY=sk-... npx tsx server.ts
 cd web && npm run dev
 ```
 
-Open Chrome. Headphones recommended (echo).
+Open Chrome. Headphones recommended (echo). Start interview needs a microphone; if Chrome reports “Requested device not found”, the app falls back to silent input so Live can still speak.
 
 ## Check types
 

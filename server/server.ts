@@ -11,17 +11,37 @@ import {
 } from "./liveSession.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
-const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "http://localhost:5173";
+const WEB_ORIGIN = stripTrailingSlash(process.env.WEB_ORIGIN ?? "http://localhost:5173");
 const scenes = new Map<string, Scene>();
 
-function originAllowed(origin: string | undefined): boolean {
+function stripTrailingSlash(value: string): string {
+  return value.endsWith("/") ? value.slice(0, -1) : value;
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  if (!value) return undefined;
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw.split(",")[0]?.trim();
+}
+
+function requestPublicOrigin(req: express.Request): string | null {
+  const host = firstHeader(req.headers["x-forwarded-host"]) ?? firstHeader(req.headers.host);
+  if (!host) return null;
+  const proto =
+    firstHeader(req.headers["x-forwarded-proto"]) ?? (req.secure ? "https" : "http");
+  return `${proto}://${host}`;
+}
+
+function originAllowed(origin: string | undefined, req: express.Request): boolean {
   if (!origin) return true;
+  const incoming = stripTrailingSlash(origin);
   if (WEB_ORIGIN === "*") return true;
-  if (origin === WEB_ORIGIN) return true;
+  if (incoming === WEB_ORIGIN) return true;
+  const pub = requestPublicOrigin(req);
+  if (pub && incoming === stripTrailingSlash(pub)) return true;
   try {
-    const url = new URL(origin);
-    const local =
-      url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const url = new URL(incoming);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
     return local && url.port === String(PORT);
   } catch {
     return false;
@@ -29,7 +49,10 @@ function originAllowed(origin: string | undefined): boolean {
 }
 
 const app = express();
-app.use(cors({ origin: WEB_ORIGIN === "*" ? true : originAllowed }));
+app.set("trust proxy", 1);
+app.use((req, res, next) => {
+  cors({ origin: originAllowed(req.headers.origin, req) })(req, res, next);
+});
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => {
@@ -56,7 +79,7 @@ app.post("/session", async (req, res) => {
   }
 
   const origin = req.headers.origin;
-  if (!originAllowed(origin)) {
+  if (!originAllowed(origin, req)) {
     res.status(403).json({ error: "Unexpected request origin" });
     return;
   }

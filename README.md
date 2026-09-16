@@ -39,3 +39,17 @@ npm run typecheck
 ```
 
 Open Chrome. Headphones recommended (echo).
+
+## Deploy (DigitalOcean App Platform)
+
+One container serves the UI and API on the same host, e.g. `https://your-app.ondigitalocean.app`.
+
+1. Create an App Platform app from this GitHub repo.
+2. Choose **Dockerfile** (`Dockerfile` at the repo root). HTTP port **8080**. Health check `/health`.
+3. Add a runtime secret: `OPENAI_API_KEY`.
+4. Optional: `WEB_ORIGIN=https://your-app.ondigitalocean.app` (no trailing slash). Same-origin requests are allowed automatically via `X-Forwarded-Host`, so this is only needed if the public URL and forwarded host ever differ.
+
+```bash
+docker build -t voice-interview .
+docker run --rm -p 8080:8080 -e OPENAI_API_KEY=sk-... voice-interview
+```

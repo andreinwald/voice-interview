@@ -6,35 +6,36 @@ Local MVP: candidate draws on tldraw, talks over GPT-Live-1. Terra looks at the 
 
 ```bash
 npm install
-cp .env.example .env   # then set OPENAI_API_KEY
+export OPENAI_API_KEY=sk-...
 ```
 
-Load `OPENAI_API_KEY` into the server process. The key stays on the server.
+The key stays on the server. The browser never sees it.
 
-## Run both
+## Run
 
 ```bash
-export OPENAI_API_KEY=sk-...
+npm start
+```
+
+That builds the UI and serves it from the API. Open http://localhost:8787
+
+`/session` and `/scene` are same-origin (`fetch("/session")`), so you do not need Vite or a proxy.
+
+## Dev (hot reload)
+
+```bash
 npm run dev
 ```
 
+- UI: http://localhost:5173 (Vite proxies `/session` and `/scene` to 8787)
 - API: http://localhost:8787
-- UI: http://localhost:5173 (proxies `/session` and `/scene`)
 
-## Run separately
-
-```bash
-# server
-cd server && OPENAI_API_KEY=sk-... npx tsx server.ts
-
-# web
-cd web && npm run dev
-```
-
-Open Chrome. Headphones recommended (echo).
+Set `WEB_ORIGIN=http://localhost:5173` if you change the Vite origin (that is already the default).
 
 ## Check types
 
 ```bash
 npm run typecheck
 ```
+
+Open Chrome. Headphones recommended (echo).

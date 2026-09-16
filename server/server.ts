@@ -14,8 +14,22 @@ const PORT = Number(process.env.PORT ?? 8787);
 const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "http://localhost:5173";
 const scenes = new Map<string, Scene>();
 
+function originAllowed(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (WEB_ORIGIN === "*") return true;
+  if (origin === WEB_ORIGIN) return true;
+  try {
+    const url = new URL(origin);
+    const local =
+      url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    return local && url.port === String(PORT);
+  } catch {
+    return false;
+  }
+}
+
 const app = express();
-app.use(cors({ origin: WEB_ORIGIN === "*" ? true : WEB_ORIGIN }));
+app.use(cors({ origin: WEB_ORIGIN === "*" ? true : originAllowed }));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => {
@@ -42,7 +56,7 @@ app.post("/session", async (req, res) => {
   }
 
   const origin = req.headers.origin;
-  if (origin && WEB_ORIGIN !== "*" && origin !== WEB_ORIGIN) {
+  if (!originAllowed(origin)) {
     res.status(403).json({ error: "Unexpected request origin" });
     return;
   }

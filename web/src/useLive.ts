@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import type { Scene } from "./tldrawToScene";
 
 export type LiveStatus = "idle" | "connecting" | "live" | "error";
 
@@ -46,7 +47,7 @@ async function acquireMicStream(
   return dest.stream;
 }
 
-export function useLive(): UseLive {
+export function useLive(getScene: () => Scene): UseLive {
   const [status, setStatus] = useState<LiveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -55,6 +56,9 @@ export function useLive(): UseLive {
   const silentCtxRef = useRef<AudioContext | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const getSceneRef = useRef(getScene);
+  getSceneRef.current = getScene;
+  const seenCallIds = useRef(new Set<string>());
 
   const cleanup = useCallback(() => {
     dcRef.current?.close();
@@ -80,6 +84,7 @@ export function useLive(): UseLive {
       }
     }
     cleanup();
+    seenCallIds.current.clear();
     setStatus("idle");
   }, [cleanup]);
 
@@ -87,6 +92,7 @@ export function useLive(): UseLive {
     setError(null);
     setStatus("connecting");
     setLines([]);
+    seenCallIds.current.clear();
     cleanup();
 
     const audioEl = audioRef.current ?? new Audio();
@@ -112,22 +118,31 @@ export function useLive(): UseLive {
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
       dc.addEventListener("message", ({ data }) => {
-        let event: { type?: string; delta?: string; session?: { id?: string } };
+        let event: unknown;
         try {
           event = JSON.parse(String(data));
         } catch {
           return;
         }
-        if (event.type === "session.started") {
+        const rec = event && typeof event === "object" ? (event as Record<string, unknown>) : null;
+        if (rec?.type === "session.started") {
           setStatus("live");
         }
         if (
-          event.type === "session.input_transcript.delta" ||
-          event.type === "session.output_transcript.delta"
+          rec?.type === "session.input_transcript.delta" ||
+          rec?.type === "session.output_transcript.delta"
         ) {
-          const text = event.delta?.trim();
-          if (!text) return;
-          setLines((prev) => [...prev, text].slice(-3));
+          const text = typeof rec.delta === "string" ? rec.delta.trim() : "";
+          if (text) setLines((prev) => [...prev, text].slice(-3));
+        }
+        if (rec?.type === "error") {
+          console.error("live data-channel error", event);
+        }
+        for (const nested of flattenLiveEvents(event)) {
+          const callId = extractGetSceneCall(nested);
+          if (!callId || seenCallIds.current.has(callId)) continue;
+          seenCallIds.current.add(callId);
+          replyGetScene(dc, callId, getSceneRef.current());
         }
       });
 
@@ -172,4 +187,52 @@ export function useLive(): UseLive {
   }, [cleanup]);
 
   return { status, error, lines, start, hangup };
+}
+
+function replyGetScene(dc: RTCDataChannel, callId: string, scene: Scene): void {
+  if (dc.readyState !== "open") return;
+  const output = JSON.stringify(scene);
+  console.log("get_scene", callId, "nodes", scene.nodes.length, "edges", scene.edges.length);
+  dc.send(
+    JSON.stringify({
+      type: "response.item.create",
+      event_id: `scene_${callId}`,
+      item: {
+        type: "function_call_output",
+        call_id: callId,
+        output,
+      },
+    }),
+  );
+  dc.send(
+    JSON.stringify({
+      type: "response.create",
+      event_id: `cont_${callId}`,
+    }),
+  );
+}
+
+function flattenLiveEvents(msg: unknown): unknown[] {
+  if (!msg || typeof msg !== "object") return [];
+  const rec = msg as Record<string, unknown>;
+  const events: unknown[] = [msg];
+  if (rec.type === "response.event" && rec.event) {
+    events.push(rec.event);
+  }
+  return events;
+}
+
+function extractGetSceneCall(event: unknown): string | null {
+  if (!event || typeof event !== "object") return null;
+  const rec = event as Record<string, unknown>;
+  const item =
+    rec.item && typeof rec.item === "object"
+      ? (rec.item as Record<string, unknown>)
+      : rec;
+  if (rec.type !== "response.output_item.done") return null;
+  if (item.type !== "function_call") return null;
+  if (item.status && item.status !== "completed") return null;
+  if (item.name !== "get_scene") return null;
+  if (typeof item.call_id !== "string" || !item.call_id) return null;
+  return item.call_id;
 }

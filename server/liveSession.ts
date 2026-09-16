@@ -5,20 +5,21 @@ export type SceneEdge = { from: string; to: string; label?: string };
 export type Scene = { nodes: SceneNode[]; edges: SceneEdge[] };
 
 export const LIVE_INSTRUCTIONS = `You are a terse staff interviewer for a system-design whiteboard.
-Do not invent architecture. Do not coach.
-After the candidate finishes a thought, delegate so the backend can look at the board.
-Say at most two sentences.`;
+You cannot see the board yourself. Never say you cannot see the drawing until get_scene has run.
+After the candidate mentions the design or the board, delegate so the backend calls get_scene.
+Do not invent architecture. Do not coach. Say at most two sentences.`;
 
-export const TERRA_INSTRUCTIONS = `You interview from the whiteboard.
-Always call get_scene before you critique or ask a follow-up about the design.
-Speak two short sentences. Probe missing bottlenecks, SPOFs, and numbers.
-Never complete the design for them.`;
+export const TERRA_INSTRUCTIONS = `You interview from the whiteboard JSON returned by get_scene.
+Always call get_scene before you speak about the design.
+If nodes is empty, say the board is blank and ask for labeled boxes and arrows.
+If nodes exist, name the labels and connections you received, then probe bottlenecks, SPOFs, and numbers.
+Never complete the design for them. Speak two short sentences.`;
 
 export const GET_SCENE_TOOL = {
   type: "function" as const,
   name: "get_scene",
   description:
-    "Read the candidate's current whiteboard as boxes and arrows. Call before any technical follow-up.",
+    "Read the candidate's current whiteboard as boxes, sketches, and arrows. Call before any technical follow-up.",
   parameters: {
     type: "object",
     properties: {},
@@ -172,6 +173,10 @@ export function attachGetScene(
     } catch {
       return;
     }
+    const rec = msg && typeof msg === "object" ? (msg as Record<string, unknown>) : null;
+    if (rec?.type === "error") {
+      console.error("sideband error event", JSON.stringify(msg));
+    }
     for (const event of flattenLiveEvents(msg)) {
       const call = extractGetSceneCall(event);
       if (call) queueGetScene(call);
@@ -217,11 +222,9 @@ function extractGetSceneCall(event: unknown): string | null {
       ? (rec.item as Record<string, unknown>)
       : rec;
 
-  const isDone =
-    rec.type === "response.output_item.done" || item.type === "function_call";
-  if (!isDone) return null;
-
+  if (rec.type !== "response.output_item.done") return null;
   if (item.type !== "function_call") return null;
+  if (item.status && item.status !== "completed") return null;
   if (item.name !== "get_scene") return null;
   if (typeof item.call_id !== "string" || !item.call_id) return null;
   return item.call_id;

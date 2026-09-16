@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Tldraw, type Editor } from "tldraw";
 import "tldraw/tldraw.css";
 import { getRoomId, useLive } from "./useLive";
+import { emptyScene, tldrawToScene } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
 
 const QUESTION = "Design a URL shortener for 100M new links/day.";
@@ -18,7 +19,9 @@ export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [remaining, setRemaining] = useState(DURATION_SEC);
-  const { status, error, lines, start, hangup } = useLive();
+  const { status, error, lines, start, hangup } = useLive(() =>
+    editor ? tldrawToScene(editor, new Map()) : emptyScene(),
+  );
   const live = status === "live" || status === "connecting";
 
   useSceneSync(editor, roomId, live, setSyncedAt);

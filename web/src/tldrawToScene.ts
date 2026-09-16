@@ -6,14 +6,30 @@ import {
   type TLShape,
 } from "tldraw";
 
-export type SceneNode = { id: string; kind?: string; label: string };
+export type SceneNode = {
+  id: string;
+  kind?: string;
+  label: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+};
 export type SceneEdge = { from: string; to: string; label?: string };
 export type Scene = { nodes: SceneNode[]; edges: SceneEdge[] };
 
 const MAX_NODES = 80;
-const UNLABELED = "(unlabeled)";
+const NODE_TYPES = new Set([
+  "geo",
+  "text",
+  "note",
+  "draw",
+  "line",
+  "highlight",
+  "frame",
+]);
 
-function shapeLabel(editor: Editor, shape: TLShape): string {
+function shapeLabel(editor: Editor, shape: TLShape): string | null {
   const props = shape.props as Record<string, unknown>;
   if (props.richText) {
     const text = renderPlaintextFromRichText(
@@ -25,15 +41,18 @@ function shapeLabel(editor: Editor, shape: TLShape): string {
   if (typeof props.text === "string" && props.text.trim()) {
     return props.text.trim();
   }
-  return UNLABELED;
+  return null;
 }
 
-function kindOf(shape: TLShape): string | undefined {
+function kindOf(shape: TLShape): string {
   if (shape.type === "geo") {
-    const geo = (shape.props as { geo?: string }).geo;
-    return geo ?? "geo";
+    return (shape.props as { geo?: string }).geo ?? "geo";
   }
   return shape.type;
+}
+
+export function emptyScene(): Scene {
+  return { nodes: [], edges: [] };
 }
 
 export function tldrawToScene(
@@ -41,9 +60,7 @@ export function tldrawToScene(
   lastEdited: Map<string, number>,
 ): Scene {
   const shapes = editor.getCurrentPageShapes();
-  const nodeShapes = shapes.filter(
-    (s) => s.type === "geo" || s.type === "text" || s.type === "note",
-  );
+  const nodeShapes = shapes.filter((s) => NODE_TYPES.has(s.type));
 
   const ranked = [...nodeShapes].sort((a, b) => {
     const ta = lastEdited.get(a.id) ?? 0;
@@ -53,11 +70,24 @@ export function tldrawToScene(
   const kept = ranked.slice(0, MAX_NODES);
   const keptIds = new Set(kept.map((s) => s.id));
 
-  const nodes: SceneNode[] = kept.map((shape) => ({
-    id: shape.id,
-    kind: kindOf(shape),
-    label: shapeLabel(editor, shape),
-  }));
+  const nodes: SceneNode[] = kept.map((shape) => {
+    const kind = kindOf(shape);
+    const text = shapeLabel(editor, shape);
+    const bounds = editor.getShapePageBounds(shape);
+    return {
+      id: shape.id,
+      kind,
+      label: text ?? kind,
+      ...(bounds
+        ? {
+            x: Math.round(bounds.x),
+            y: Math.round(bounds.y),
+            w: Math.round(bounds.w),
+            h: Math.round(bounds.h),
+          }
+        : {}),
+    };
+  });
 
   const edges: SceneEdge[] = [];
   for (const shape of shapes) {
@@ -71,7 +101,7 @@ export function tldrawToScene(
     edges.push({
       from,
       to,
-      ...(label !== UNLABELED ? { label } : {}),
+      ...(label ? { label } : {}),
     });
   }
 

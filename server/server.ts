@@ -102,8 +102,8 @@ app.post("/session", async (req, res) => {
   } catch (err) {
     const status = (err as { status?: number }).status ?? 502;
     const body = (err as { body?: string }).body ?? (err instanceof Error ? err.message : "live create failed");
-    console.error("live create failed", status);
-    res.status(status === 201 ? 502 : status).send(body);
+    console.error("live create failed", status, typeof body === "string" ? body.slice(0, 300) : body);
+    res.status(status === 201 ? 502 : status).type("text/plain").send(body);
   }
 });
 
@@ -123,4 +123,19 @@ if (fs.existsSync(distDir)) {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`server listening on http://0.0.0.0:${PORT}`);
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    console.warn("OPENAI_API_KEY is not set");
+    return;
+  }
+  void fetch("https://api.openai.com/v1/models", {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(8_000),
+  })
+    .then((r) => {
+      console.log("openai egress", r.status);
+    })
+    .catch((err: unknown) => {
+      console.error("openai egress failed", err instanceof Error ? err.message : err);
+    });
 });

@@ -28,6 +28,7 @@ export const GET_SCENE_TOOL = {
 };
 
 const OPENAI_LIVE_SESSIONS = "https://api.openai.com/v1/live/sessions";
+const OPENAI_CREATE_TIMEOUT_MS = 20_000;
 
 export type LiveCreateResult = {
   sessionId: string;
@@ -68,14 +69,34 @@ export async function createLiveSession(
     transport: { type: "webrtc", sdp: offerSdp },
   };
 
-  const res = await fetch(OPENAI_LIVE_SESSIONS, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const started = Date.now();
+  console.log("live create start");
+  let res: Response;
+  try {
+    res = await fetch(OPENAI_LIVE_SESSIONS, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(OPENAI_CREATE_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : "";
+    const timedOut = name === "TimeoutError" || name === "AbortError";
+    const message = timedOut
+      ? `OpenAI live create timed out after ${OPENAI_CREATE_TIMEOUT_MS}ms`
+      : err instanceof Error
+        ? err.message
+        : "OpenAI live create failed";
+    console.error("live create network error", message);
+    const wrapped = new Error(message);
+    (wrapped as Error & { status: number; body: string }).status = timedOut ? 504 : 502;
+    (wrapped as Error & { status: number; body: string }).body = message;
+    throw wrapped;
+  }
+  console.log("live create http", res.status, `${Date.now() - started}ms`);
 
   const text = await res.text();
   if (res.status !== 201) {

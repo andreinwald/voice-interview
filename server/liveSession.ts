@@ -51,7 +51,6 @@ export async function createLiveSession(
 ): Promise<LiveCreateResult> {
   const body = {
     session: {
-      type: "live",
       model: "gpt-live-1",
       instructions: LIVE_INSTRUCTIONS,
       audio: { output: { voice: "marin" } },

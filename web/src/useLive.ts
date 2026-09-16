@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
 
 export type LiveStatus = "idle" | "connecting" | "live" | "error";
 
@@ -23,12 +23,36 @@ export function getRoomId(): string {
   return roomId();
 }
 
+async function acquireMicStream(
+  silentCtxRef: MutableRefObject<AudioContext | null>,
+): Promise<MediaStream> {
+  if (navigator.mediaDevices?.getUserMedia) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      /* VM / denied / no hardware — fall back to a silent track */
+    }
+  }
+
+  const ctx = new AudioContext();
+  silentCtxRef.current = ctx;
+  const dest = ctx.createMediaStreamDestination();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  osc.connect(gain);
+  gain.connect(dest);
+  osc.start();
+  return dest.stream;
+}
+
 export function useLive(): UseLive {
   const [status, setStatus] = useState<LiveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);
+  const silentCtxRef = useRef<AudioContext | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -39,6 +63,8 @@ export function useLive(): UseLive {
     pcRef.current = null;
     micRef.current?.getTracks().forEach((t) => t.stop());
     micRef.current = null;
+    void silentCtxRef.current?.close();
+    silentCtxRef.current = null;
     if (audioRef.current) {
       audioRef.current.srcObject = null;
     }
@@ -77,7 +103,7 @@ export function useLive(): UseLive {
         void audioEl.play().catch(() => undefined);
       });
 
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mic = await acquireMicStream(silentCtxRef);
       micRef.current = mic;
       for (const track of mic.getAudioTracks()) {
         pc.addTrack(track, mic);

@@ -49,6 +49,8 @@ One container serves the UI and API on the same host, e.g. `https://your-app.ond
 3. Add a runtime secret: `OPENAI_API_KEY`.
 4. Optional: `WEB_ORIGIN=https://your-app.ondigitalocean.app` (no trailing slash). Same-origin requests are allowed automatically via `X-Forwarded-Host`, so this is only needed if the public URL and forwarded host ever differ.
 
+If **Start interview** returns a DigitalOcean 504/`via_upstream`, the app never finished talking to OpenAI in time. Check Runtime Logs for `openai egress` (should be `200`) and `live create`. Confirm `OPENAI_API_KEY` is a runtime secret (not only build-time).
+
 ```bash
 docker build -t voice-interview .
 docker run --rm -p 8080:8080 -e OPENAI_API_KEY=sk-... voice-interview

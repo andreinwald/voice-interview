@@ -15,6 +15,9 @@ FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8080
+# App Platform often has broken IPv6 to api.openai.com; Node then hangs until the
+# gateway 504s. Prefer A records so POST /session fails fast instead of hanging.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates \

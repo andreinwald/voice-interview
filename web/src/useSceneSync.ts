@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { Editor } from "tldraw";
 import { tldrawToScene } from "./tldrawToScene";
 
-const DEBOUNCE_MS = 1000;
+const DEBOUNCE_MS = 250;
 
 export function useSceneSync(
   editor: Editor | null,

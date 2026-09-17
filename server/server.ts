@@ -3,6 +3,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { requestJudgement } from "./judgement.ts";
 import { requestDrawHelp } from "./drawHelp.ts";
 import {
   attachGetScene,
@@ -123,6 +124,52 @@ app.post("/draw-help", async (req, res) => {
   }
 });
 
+app.post("/judgement", async (req, res) => {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({ error: "Set OPENAI_API_KEY on the server" });
+    return;
+  }
+
+  const origin = req.headers.origin;
+  if (!originAllowed(origin, req)) {
+    res.status(403).json({ error: "Unexpected request origin" });
+    return;
+  }
+
+  const sceneBody = req.body?.scene as Partial<Scene> | undefined;
+  const scene: Scene | undefined =
+    sceneBody && Array.isArray(sceneBody.nodes) && Array.isArray(sceneBody.edges)
+      ? { nodes: sceneBody.nodes, edges: sceneBody.edges }
+      : undefined;
+
+  try {
+    const judgement = await requestJudgement(apiKey, {
+      question: typeof req.body?.question === "string" ? req.body.question : undefined,
+      transcript: typeof req.body?.transcript === "string" ? req.body.transcript : undefined,
+      scene,
+      elapsedSec:
+        typeof req.body?.elapsedSec === "number" ? req.body.elapsedSec : undefined,
+    });
+    res.json(judgement);
+  } catch (err) {
+    const status = (err as { status?: number }).status ?? 502;
+    const body =
+      (err as { body?: string }).body ??
+      (err instanceof Error ? err.message : "judgement failed");
+    console.error(
+      "judgement failed",
+      status,
+      typeof body === "string" ? body.slice(0, 300) : body,
+    );
+    if (status === 400 || status === 422) {
+      res.status(status).json({ error: err instanceof Error ? err.message : "judgement failed" });
+      return;
+    }
+    res.status(status === 201 ? 502 : status).type("text/plain").send(body);
+  }
+});
+
 app.post("/session", async (req, res) => {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -147,8 +194,10 @@ app.post("/session", async (req, res) => {
     return;
   }
 
+  const resume = typeof req.body?.resume === "string" ? req.body.resume : undefined;
+
   try {
-    const live = await createLiveSession(apiKey, sdp);
+    const live = await createLiveSession(apiKey, sdp, resume);
     attachGetScene(roomId, live.sessionId, apiKey, () => scenes.get(roomId) ?? emptyScene());
     res.status(201).json({ sessionId: live.sessionId, sdp: live.sdp });
   } catch (err) {

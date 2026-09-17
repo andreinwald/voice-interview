@@ -1,27 +1,37 @@
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import type { Scene } from "./tldrawToScene";
 
-export type LiveStatus = "idle" | "connecting" | "live" | "error";
+export type LiveStatus = "idle" | "connecting" | "live" | "paused" | "error";
+
+const ROOM_KEY = "voice-interview-room";
+const MAX_TRANSCRIPT_LINES = 80;
+
+export type StartLiveOpts = {
+  roomId?: string;
+  resume?: string;
+  keepTranscript?: boolean;
+};
 
 type UseLive = {
   status: LiveStatus;
   error: string | null;
   lines: string[];
-  start: () => Promise<void>;
+  resuming: boolean;
+  start: (opts?: StartLiveOpts | string) => Promise<void>;
   hangup: () => void;
+  pauseTalk: () => void;
 };
 
-function roomId(): string {
-  const key = "voice-interview-room";
-  const existing = sessionStorage.getItem(key);
+export function getRoomId(): string {
+  const existing = sessionStorage.getItem(ROOM_KEY);
   if (existing) return existing;
-  const id = crypto.randomUUID();
-  sessionStorage.setItem(key, id);
-  return id;
+  return resetRoomId();
 }
 
-export function getRoomId(): string {
-  return roomId();
+export function resetRoomId(): string {
+  const id = crypto.randomUUID();
+  sessionStorage.setItem(ROOM_KEY, id);
+  return id;
 }
 
 async function acquireMicStream(
@@ -47,20 +57,23 @@ async function acquireMicStream(
   return dest.stream;
 }
 
-export function useLive(getScene: () => Scene): UseLive {
+export function useLive(getScene: () => Scene, roomId: string): UseLive {
   const [status, setStatus] = useState<LiveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
+  const [resuming, setResuming] = useState(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);
   const silentCtxRef = useRef<AudioContext | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const roomIdRef = useRef(roomId);
+  roomIdRef.current = roomId;
   const getSceneRef = useRef(getScene);
   getSceneRef.current = getScene;
   const seenCallIds = useRef(new Set<string>());
 
-  const cleanup = useCallback(() => {
+  const closeSession = useCallback(() => {
     dcRef.current?.close();
     dcRef.current = null;
     pcRef.current?.close();
@@ -74,7 +87,7 @@ export function useLive(getScene: () => Scene): UseLive {
     }
   }, []);
 
-  const hangup = useCallback(() => {
+  const sendSessionClose = () => {
     const dc = dcRef.current;
     if (dc && dc.readyState === "open") {
       try {
@@ -83,20 +96,37 @@ export function useLive(getScene: () => Scene): UseLive {
         /* ignore */
       }
     }
-    cleanup();
-    seenCallIds.current.clear();
-    setStatus("idle");
-  }, [cleanup]);
+  };
 
-  const start = useCallback(async () => {
+  const hangup = useCallback(() => {
+    sendSessionClose();
+    closeSession();
+    seenCallIds.current.clear();
+    setResuming(false);
+    setStatus("idle");
+  }, [closeSession]);
+
+  const pauseTalk = useCallback(() => {
+    sendSessionClose();
+    closeSession();
+    seenCallIds.current.clear();
+    setResuming(false);
+    setStatus("paused");
+  }, [closeSession]);
+
+  const start = useCallback(async (opts?: StartLiveOpts | string) => {
+    const options: StartLiveOpts = typeof opts === "string" ? { roomId: opts } : (opts ?? {});
+    if (options.roomId) roomIdRef.current = options.roomId;
     setError(null);
     setStatus("connecting");
-    setLines([]);
+    setResuming(!!options.keepTranscript);
+    if (!options.keepTranscript) setLines([]);
     seenCallIds.current.clear();
-    cleanup();
+    closeSession();
 
     const audioEl = audioRef.current ?? new Audio();
     audioEl.autoplay = true;
+    audioEl.muted = false;
     audioRef.current = audioEl;
     void audioEl.play().catch(() => undefined);
 
@@ -126,6 +156,7 @@ export function useLive(getScene: () => Scene): UseLive {
         }
         const rec = event && typeof event === "object" ? (event as Record<string, unknown>) : null;
         if (rec?.type === "session.started") {
+          setResuming(false);
           setStatus("live");
         }
         if (
@@ -133,7 +164,10 @@ export function useLive(getScene: () => Scene): UseLive {
           rec?.type === "session.output_transcript.delta"
         ) {
           const text = typeof rec.delta === "string" ? rec.delta.trim() : "";
-          if (text) setLines((prev) => [...prev, text].slice(-3));
+          if (!text) return;
+          const who =
+            rec.type === "session.input_transcript.delta" ? "You" : "Interviewer";
+          setLines((prev) => [...prev, `${who}: ${text}`].slice(-MAX_TRANSCRIPT_LINES));
         }
         if (rec?.type === "error") {
           console.error("live data-channel error", event);
@@ -171,22 +205,28 @@ export function useLive(getScene: () => Scene): UseLive {
       const res = await fetch("/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: getRoomId(), sdp }),
+        body: JSON.stringify({
+          id: roomIdRef.current,
+          sdp,
+          ...(options.resume ? { resume: options.resume } : {}),
+        }),
       });
       if (!res.ok) {
         throw new Error(await res.text());
       }
       const result = (await res.json()) as { sessionId: string; sdp: string };
       await pc.setRemoteDescription({ type: "answer", sdp: result.sdp });
+      setResuming(false);
       setStatus("live");
     } catch (err) {
-      cleanup();
-      setStatus("error");
+      closeSession();
+      setResuming(false);
+      setStatus(options.keepTranscript ? "paused" : "error");
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [cleanup]);
+  }, [closeSession]);
 
-  return { status, error, lines, start, hangup };
+  return { status, error, lines, resuming, start, hangup, pauseTalk };
 }
 
 function replyGetScene(dc: RTCDataChannel, callId: string, scene: Scene): void {

@@ -125,9 +125,19 @@ body,
   font-weight: 600;
 }
 
+.timer.score {
+  font-size: 22px;
+  margin-bottom: 4px;
+}
+
 .actions {
   display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.actions > button {
+  width: 100%;
 }
 
 button {

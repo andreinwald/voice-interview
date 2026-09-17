@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Tldraw, type Editor } from "tldraw";
 import "tldraw/tldraw.css";
+import { DrawHelp } from "./DrawHelp";
 import { getRoomId, useLive } from "./useLive";
 import { emptyScene, tldrawToScene } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
@@ -37,6 +38,7 @@ export function App() {
     <div className="app">
       <div className="board">
         <Tldraw onMount={setEditor} />
+        <DrawHelp editor={editor} question={QUESTION} />
       </div>
       <aside className="rail">
         <div>

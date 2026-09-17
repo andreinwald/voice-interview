@@ -22,8 +22,70 @@ body,
 }
 
 .board {
+  position: relative;
   min-width: 0;
   height: 100%;
+}
+
+.draw-help {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.draw-help > * {
+  pointer-events: auto;
+}
+
+.draw-help-fab {
+  flex: none;
+  width: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.draw-help-panel {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
+}
+
+.draw-help-panel label {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #71717a;
+}
+
+.draw-help-panel textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 84px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+
+.draw-help-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.draw-help-note {
+  font-size: 13px;
+  color: #3f3f46;
 }
 
 .rail {

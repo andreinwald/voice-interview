@@ -3,6 +3,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { requestDrawHelp } from "./drawHelp.ts";
 import {
   attachGetScene,
   createLiveSession,
@@ -53,7 +54,7 @@ app.set("trust proxy", 1);
 app.use((req, res, next) => {
   cors({ origin: originAllowed(req.headers.origin, req) })(req, res, next);
 });
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "2mb" }));
 
 app.get("/health", (_req, res) => {
   res.json({ ok: true });
@@ -69,6 +70,57 @@ app.put("/scene/:roomId", (req, res) => {
   const scene: Scene = { nodes: body.nodes, edges: body.edges };
   scenes.set(roomId, scene);
   res.json({ ok: true, nodes: scene.nodes.length, edges: scene.edges.length });
+});
+
+app.post("/draw-help", async (req, res) => {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({ error: "Set OPENAI_API_KEY on the server" });
+    return;
+  }
+
+  const origin = req.headers.origin;
+  if (!originAllowed(origin, req)) {
+    res.status(403).json({ error: "Unexpected request origin" });
+    return;
+  }
+
+  const prompt = req.body?.prompt;
+  if (typeof prompt !== "string" || !prompt.trim()) {
+    res.status(400).json({ error: "prompt is required" });
+    return;
+  }
+
+  const sceneBody = req.body?.scene as Partial<Scene> | undefined;
+  const scene: Scene | undefined =
+    sceneBody && Array.isArray(sceneBody.nodes) && Array.isArray(sceneBody.edges)
+      ? { nodes: sceneBody.nodes, edges: sceneBody.edges }
+      : undefined;
+
+  try {
+    const help = await requestDrawHelp(apiKey, {
+      prompt,
+      question: typeof req.body?.question === "string" ? req.body.question : undefined,
+      scene,
+      image: typeof req.body?.image === "string" ? req.body.image : undefined,
+    });
+    res.json(help);
+  } catch (err) {
+    const status = (err as { status?: number }).status ?? 502;
+    const body =
+      (err as { body?: string }).body ??
+      (err instanceof Error ? err.message : "draw-help failed");
+    console.error(
+      "draw-help failed",
+      status,
+      typeof body === "string" ? body.slice(0, 300) : body,
+    );
+    if (status === 400 || status === 422) {
+      res.status(status).json({ error: err instanceof Error ? err.message : "draw-help failed" });
+      return;
+    }
+    res.status(status === 201 ? 502 : status).type("text/plain").send(body);
+  }
 });
 
 app.post("/session", async (req, res) => {

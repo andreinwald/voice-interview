@@ -19,7 +19,9 @@ npm start
 
 That builds the UI and serves it from the API. Open http://localhost:8787
 
-`/session` and `/scene` are same-origin (`fetch("/session")`), so you do not need Vite or a proxy.
+`/session`, `/scene`, and `/draw-help` are same-origin, so you do not need Vite or a proxy.
+
+**Help me draw** (bottom-right of the board) is a separate `gpt-5.6-luna` Responses call. It is not the live interviewer: Terra is instructed not to complete the design. The helper sends the current board JSON plus a small PNG snapshot and applies new labeled boxes/arrows onto tldraw. Luna is enough for architecture boxes; it will not paint freehand strokes or replace the canvas with a generated image.
 
 ## Dev (hot reload)
 
@@ -27,7 +29,7 @@ That builds the UI and serves it from the API. Open http://localhost:8787
 npm run dev
 ```
 
-- UI: http://localhost:5173 (Vite proxies `/session` and `/scene` to 8787)
+- UI: http://localhost:5173 (Vite proxies `/session`, `/scene`, and `/draw-help` to 8787)
 - API: http://localhost:8787
 
 Set `WEB_ORIGIN=http://localhost:5173` if you change the Vite origin (that is already the default).

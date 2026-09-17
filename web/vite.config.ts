@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       "/session": "http://localhost:8787",
       "/scene": "http://localhost:8787",
+      "/draw-help": "http://localhost:8787",
       "/health": "http://localhost:8787",
     },
   },

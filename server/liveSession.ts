@@ -15,6 +15,18 @@ If nodes is empty, say the board is blank and ask for labeled boxes and arrows.
 If nodes exist, name the labels and connections you received, then probe bottlenecks, SPOFs, and numbers.
 Never complete the design for them. Speak two short sentences.`;
 
+export const RESUME_INSTRUCTIONS = `This is a continuation after the candidate paused to think. The previous live session was closed.
+Do not introduce yourself or restart the interview. Do not recap the whole design.
+Call get_scene before talking about the board. One short sentence, then wait for the candidate.`;
+
+const MAX_RESUME_CHARS = 4_000;
+
+export function withResume(base: string, resume?: string): string {
+  const text = resume?.trim().slice(0, MAX_RESUME_CHARS);
+  if (!text) return base;
+  return `${base}\n\n${RESUME_INSTRUCTIONS}\n\nPRIOR SESSION SUMMARY:\n${text}`;
+}
+
 export const GET_SCENE_TOOL = {
   type: "function" as const,
   name: "get_scene",
@@ -50,17 +62,18 @@ export function emptyScene(): Scene {
 export async function createLiveSession(
   apiKey: string,
   offerSdp: string,
+  resume?: string,
 ): Promise<LiveCreateResult> {
   const body = {
     session: {
       model: "gpt-live-1",
-      instructions: LIVE_INSTRUCTIONS,
+      instructions: withResume(LIVE_INSTRUCTIONS, resume),
       audio: { output: { voice: "marin" } },
       delegation: {
         type: "responses",
         responses: {
           model: "gpt-5.6-luna",
-          instructions: TERRA_INSTRUCTIONS,
+          instructions: withResume(TERRA_INSTRUCTIONS, resume),
           tool_choice: "auto",
           tools: [GET_SCENE_TOOL],
         },

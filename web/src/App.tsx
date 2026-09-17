@@ -3,6 +3,7 @@ import { Tldraw, type Editor } from "tldraw";
 import "tldraw/tldraw.css";
 import { DrawHelp } from "./DrawHelp";
 import { getRoomId, resetRoomId, useLive } from "./useLive";
+import { buildResumeBrief } from "./resumeBrief";
 import { emptyScene, tldrawToScene } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
 
@@ -34,24 +35,29 @@ export function App() {
   const [judgementError, setJudgementError] = useState<string | null>(null);
   const judgementReq = useRef(0);
   const endingRef = useRef(false);
-  const { status, error, lines, paused, start, hangup, setTalkPaused } = useLive(
+  const { status, error, lines, resuming, start, hangup, pauseTalk } = useLive(
     () => (editor ? tldrawToScene(editor, new Map()) : emptyScene()),
     roomId,
   );
-  const inSession = status === "live" || status === "connecting";
-  const canPause = status === "live";
+  const paused = status === "paused";
+  const inSession = status === "live" || status === "connecting" || paused;
+  const canToggleTalk = (status === "live" || paused) && !ended && !resuming;
 
-  useSceneSync(editor, roomId, status === "live", setSyncedAt);
+  useSceneSync(editor, roomId, status === "live" || paused, setSyncedAt);
 
   useEffect(() => {
-    if (status !== "live" || paused || ended) return;
+    if (status !== "live" || ended) return;
     const t = setInterval(() => setRemaining((n) => n - 1), 1000);
     return () => clearInterval(t);
-  }, [status, paused, ended]);
+  }, [status, ended]);
 
   const endInterview = async () => {
     if (ended || judging || endingRef.current) return;
-    if (status !== "live") {
+    if (status === "connecting") {
+      hangup();
+      return;
+    }
+    if (status !== "live" && status !== "paused") {
       hangup();
       return;
     }
@@ -112,6 +118,18 @@ export function App() {
     await start(next);
   };
 
+  const toggleTalk = () => {
+    if (paused) {
+      const scene = editor ? tldrawToScene(editor, new Map()) : emptyScene();
+      void start({
+        keepTranscript: true,
+        resume: buildResumeBrief(scene, lines),
+      });
+      return;
+    }
+    if (status === "live") pauseTalk();
+  };
+
   return (
     <div className="app">
       <div className="board">
@@ -161,10 +179,10 @@ export function App() {
           <button
             type="button"
             className="secondary"
-            onClick={() => setTalkPaused(!paused)}
-            disabled={!canPause || ended}
+            onClick={toggleTalk}
+            disabled={!canToggleTalk}
           >
-            {paused ? "Continue talk" : "Pause talk"}
+            {paused || resuming ? "Continue talk" : "Pause talk"}
           </button>
         </div>
         {error ? <div className="error">{error}</div> : null}

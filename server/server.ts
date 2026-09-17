@@ -194,8 +194,10 @@ app.post("/session", async (req, res) => {
     return;
   }
 
+  const resume = typeof req.body?.resume === "string" ? req.body.resume : undefined;
+
   try {
-    const live = await createLiveSession(apiKey, sdp);
+    const live = await createLiveSession(apiKey, sdp, resume);
     attachGetScene(roomId, live.sessionId, apiKey, () => scenes.get(roomId) ?? emptyScene());
     res.status(201).json({ sessionId: live.sessionId, sdp: live.sdp });
   } catch (err) {

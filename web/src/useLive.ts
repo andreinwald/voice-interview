@@ -1,19 +1,25 @@
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import type { Scene } from "./tldrawToScene";
 
-export type LiveStatus = "idle" | "connecting" | "live" | "error";
+export type LiveStatus = "idle" | "connecting" | "live" | "paused" | "error";
 
 const ROOM_KEY = "voice-interview-room";
 const MAX_TRANSCRIPT_LINES = 80;
+
+export type StartLiveOpts = {
+  roomId?: string;
+  resume?: string;
+  keepTranscript?: boolean;
+};
 
 type UseLive = {
   status: LiveStatus;
   error: string | null;
   lines: string[];
-  paused: boolean;
-  start: (roomIdOverride?: string) => Promise<void>;
+  resuming: boolean;
+  start: (opts?: StartLiveOpts | string) => Promise<void>;
   hangup: () => void;
-  setTalkPaused: (paused: boolean) => void;
+  pauseTalk: () => void;
 };
 
 export function getRoomId(): string {
@@ -55,7 +61,7 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
   const [status, setStatus] = useState<LiveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
-  const [paused, setPaused] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);
   const silentCtxRef = useRef<AudioContext | null>(null);
@@ -67,15 +73,7 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
   getSceneRef.current = getScene;
   const seenCallIds = useRef(new Set<string>());
 
-  const applyTalkPaused = useCallback((next: boolean) => {
-    micRef.current?.getAudioTracks().forEach((track) => {
-      track.enabled = !next;
-    });
-    if (audioRef.current) audioRef.current.muted = next;
-    setPaused(next);
-  }, []);
-
-  const cleanup = useCallback(() => {
+  const closeSession = useCallback(() => {
     dcRef.current?.close();
     dcRef.current = null;
     pcRef.current?.close();
@@ -89,7 +87,7 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
     }
   }, []);
 
-  const hangup = useCallback(() => {
+  const sendSessionClose = () => {
     const dc = dcRef.current;
     if (dc && dc.readyState === "open") {
       try {
@@ -98,28 +96,33 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
         /* ignore */
       }
     }
-    cleanup();
+  };
+
+  const hangup = useCallback(() => {
+    sendSessionClose();
+    closeSession();
     seenCallIds.current.clear();
-    setPaused(false);
+    setResuming(false);
     setStatus("idle");
-  }, [cleanup]);
+  }, [closeSession]);
 
-  const setTalkPaused = useCallback(
-    (next: boolean) => {
-      if (status !== "live") return;
-      applyTalkPaused(next);
-    },
-    [applyTalkPaused, status],
-  );
+  const pauseTalk = useCallback(() => {
+    sendSessionClose();
+    closeSession();
+    seenCallIds.current.clear();
+    setResuming(false);
+    setStatus("paused");
+  }, [closeSession]);
 
-  const start = useCallback(async (roomIdOverride?: string) => {
-    if (roomIdOverride) roomIdRef.current = roomIdOverride;
+  const start = useCallback(async (opts?: StartLiveOpts | string) => {
+    const options: StartLiveOpts = typeof opts === "string" ? { roomId: opts } : (opts ?? {});
+    if (options.roomId) roomIdRef.current = options.roomId;
     setError(null);
     setStatus("connecting");
-    setLines([]);
-    setPaused(false);
+    setResuming(!!options.keepTranscript);
+    if (!options.keepTranscript) setLines([]);
     seenCallIds.current.clear();
-    cleanup();
+    closeSession();
 
     const audioEl = audioRef.current ?? new Audio();
     audioEl.autoplay = true;
@@ -153,6 +156,7 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
         }
         const rec = event && typeof event === "object" ? (event as Record<string, unknown>) : null;
         if (rec?.type === "session.started") {
+          setResuming(false);
           setStatus("live");
         }
         if (
@@ -201,22 +205,28 @@ export function useLive(getScene: () => Scene, roomId: string): UseLive {
       const res = await fetch("/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: roomIdRef.current, sdp }),
+        body: JSON.stringify({
+          id: roomIdRef.current,
+          sdp,
+          ...(options.resume ? { resume: options.resume } : {}),
+        }),
       });
       if (!res.ok) {
         throw new Error(await res.text());
       }
       const result = (await res.json()) as { sessionId: string; sdp: string };
       await pc.setRemoteDescription({ type: "answer", sdp: result.sdp });
+      setResuming(false);
       setStatus("live");
     } catch (err) {
-      cleanup();
-      setStatus("error");
+      closeSession();
+      setResuming(false);
+      setStatus(options.keepTranscript ? "paused" : "error");
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [cleanup]);
+  }, [closeSession]);
 
-  return { status, error, lines, paused, start, hangup, setTalkPaused };
+  return { status, error, lines, resuming, start, hangup, pauseTalk };
 }
 
 function replyGetScene(dc: RTCDataChannel, callId: string, scene: Scene): void {

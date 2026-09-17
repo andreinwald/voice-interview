@@ -165,6 +165,8 @@ button:disabled {
   padding-left: 16px;
   font-size: 12px;
   color: #52525b;
+  max-height: 220px;
+  overflow: auto;
 }
 
 .error {

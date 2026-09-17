@@ -3,13 +3,17 @@ import type { Scene } from "./tldrawToScene";
 
 export type LiveStatus = "idle" | "connecting" | "live" | "paused" | "error";
 
-const ROOM_KEY = "voice-interview-room";
-const MAX_TRANSCRIPT_LINES = 80;
+const MAX_TRANSCRIPT_LINES = 500;
 
 export type StartLiveOpts = {
   roomId?: string;
   resume?: string;
   keepTranscript?: boolean;
+};
+
+export type LiveRestore = {
+  lines?: string[];
+  status?: LiveStatus;
 };
 
 type UseLive = {
@@ -21,18 +25,6 @@ type UseLive = {
   hangup: () => void;
   pauseTalk: () => void;
 };
-
-export function getRoomId(): string {
-  const existing = sessionStorage.getItem(ROOM_KEY);
-  if (existing) return existing;
-  return resetRoomId();
-}
-
-export function resetRoomId(): string {
-  const id = crypto.randomUUID();
-  sessionStorage.setItem(ROOM_KEY, id);
-  return id;
-}
 
 async function acquireMicStream(
   silentCtxRef: MutableRefObject<AudioContext | null>,
@@ -57,10 +49,14 @@ async function acquireMicStream(
   return dest.stream;
 }
 
-export function useLive(getScene: () => Scene, roomId: string): UseLive {
-  const [status, setStatus] = useState<LiveStatus>("idle");
+export function useLive(
+  getScene: () => Scene,
+  roomId: string,
+  restore?: LiveRestore,
+): UseLive {
+  const [status, setStatus] = useState<LiveStatus>(restore?.status ?? "idle");
   const [error, setError] = useState<string | null>(null);
-  const [lines, setLines] = useState<string[]>([]);
+  const [lines, setLines] = useState<string[]>(() => restore?.lines ?? []);
   const [resuming, setResuming] = useState(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);

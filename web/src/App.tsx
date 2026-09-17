@@ -2,13 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { Tldraw, type Editor } from "tldraw";
 import "tldraw/tldraw.css";
 import { DrawHelp } from "./DrawHelp";
-import { getRoomId, resetRoomId, useLive } from "./useLive";
+import { useLive } from "./useLive";
+import {
+  cloneJson,
+  DEFAULT_REMAINING,
+  loadInterview,
+  resetInterview,
+  saveInterview,
+  type InterviewPhase,
+  type StoredInterview,
+} from "./interviewIdb";
 import { buildResumeBrief } from "./resumeBrief";
 import { emptyScene, tldrawToScene } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
 
 const QUESTION = "Design a URL shortener for 100M new links/day.";
-const DURATION_SEC = 35 * 60;
 
 function formatTime(seconds: number): string {
   const m = Math.floor(Math.max(0, seconds) / 60);
@@ -16,34 +24,89 @@ function formatTime(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function clearBoard(editor: Editor | null) {
-  if (!editor) return;
-  const ids = [...editor.getCurrentPageShapeIds()];
-  if (ids.length) editor.deleteShapes(ids);
+function phaseOf(ended: boolean, status: string): InterviewPhase {
+  if (ended) return "ended";
+  if (status === "idle" || status === "error") return "idle";
+  return "active";
 }
 
 export function App() {
-  const [roomId, setRoomId] = useState(() => getRoomId());
+  const [boot, setBoot] = useState<StoredInterview | null>(null);
+
+  useEffect(() => {
+    void loadInterview().then(setBoot);
+  }, []);
+
+  if (!boot) {
+    return (
+      <div className="app">
+        <p className="meta" style={{ padding: 16 }}>
+          Loading interview…
+        </p>
+      </div>
+    );
+  }
+
+  return <InterviewApp boot={boot} />;
+}
+
+function InterviewApp({ boot }: { boot: StoredInterview }) {
+  const [roomId, setRoomId] = useState(boot.id);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
-  const [remaining, setRemaining] = useState(DURATION_SEC);
-  const [ended, setEnded] = useState(false);
+  const [remaining, setRemaining] = useState(boot.remaining || DEFAULT_REMAINING);
+  const [ended, setEnded] = useState(boot.phase === "ended");
   const [judging, setJudging] = useState(false);
-  const [judgement, setJudgement] = useState<{ score: number; verdict: string } | null>(
-    null,
-  );
-  const [judgementError, setJudgementError] = useState<string | null>(null);
+  const [judgement, setJudgement] = useState(boot.judgement);
+  const [judgementError, setJudgementError] = useState<string | null>(boot.judgementError);
+  const [drawRev, setDrawRev] = useState(0);
   const judgementReq = useRef(0);
   const endingRef = useRef(false);
+  const persistReady = useRef(!boot.drawing);
+  const saveGen = useRef(0);
+
   const { status, error, lines, resuming, start, hangup, pauseTalk } = useLive(
     () => (editor ? tldrawToScene(editor, new Map()) : emptyScene()),
     roomId,
+    {
+      lines: boot.lines,
+      status: boot.phase === "active" ? "paused" : "idle",
+    },
   );
   const paused = status === "paused";
   const inSession = status === "live" || status === "connecting" || paused;
   const canToggleTalk = (status === "live" || paused) && !ended && !resuming;
 
   useSceneSync(editor, roomId, status === "live" || paused, setSyncedAt);
+
+  useEffect(() => {
+    if (!editor) return;
+    return editor.store.listen(
+      () => {
+        setDrawRev((n) => n + 1);
+      },
+      { scope: "document" },
+    );
+  }, [editor]);
+
+  useEffect(() => {
+    if (!persistReady.current) return;
+    const gen = saveGen.current;
+    const handle = window.setTimeout(() => {
+      if (gen !== saveGen.current) return;
+      void saveInterview({
+        id: roomId,
+        remaining,
+        phase: phaseOf(ended, status),
+        lines,
+        judgement,
+        judgementError,
+        drawing: editor ? cloneJson(editor.getSnapshot()) : null,
+        updatedAt: Date.now(),
+      });
+    }, 350);
+    return () => window.clearTimeout(handle);
+  }, [roomId, remaining, ended, status, lines, judgement, judgementError, editor, drawRev]);
 
   useEffect(() => {
     if (status !== "live" || ended) return;
@@ -62,7 +125,7 @@ export function App() {
       return;
     }
     endingRef.current = true;
-    const elapsedSec = Math.max(0, DURATION_SEC - remaining);
+    const elapsedSec = Math.max(0, DEFAULT_REMAINING - remaining);
     const scene = editor ? tldrawToScene(editor, new Map()) : emptyScene();
     const transcript = lines.join("\n");
     hangup();
@@ -98,7 +161,6 @@ export function App() {
     if (status === "live" && remaining <= 0 && !ended) {
       void endInterview();
     }
-    // endInterview closes over remaining/lines; only auto-fire on the zero tick
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remaining, status, ended]);
 
@@ -106,16 +168,18 @@ export function App() {
     hangup();
     judgementReq.current += 1;
     endingRef.current = false;
+    saveGen.current += 1;
+    persistReady.current = true;
+    const next = await resetInterview();
     setEnded(false);
     setJudging(false);
     setJudgement(null);
     setJudgementError(null);
     setSyncedAt(null);
-    setRemaining(DURATION_SEC);
-    clearBoard(editor);
-    const next = resetRoomId();
-    setRoomId(next);
-    await start(next);
+    setRemaining(DEFAULT_REMAINING);
+    setEditor(null);
+    setRoomId(next.id);
+    await start(next.id);
   };
 
   const toggleTalk = () => {
@@ -133,7 +197,21 @@ export function App() {
   return (
     <div className="app">
       <div className="board">
-        <Tldraw onMount={setEditor} />
+        <Tldraw
+          key={roomId}
+          onMount={(next) => {
+            setEditor(next);
+            if (boot.drawing && boot.id === roomId && !persistReady.current) {
+              try {
+                next.loadSnapshot(boot.drawing as Parameters<Editor["loadSnapshot"]>[0]);
+              } catch (err) {
+                console.error("restore drawing failed", err);
+              }
+            }
+            persistReady.current = true;
+            setDrawRev((n) => n + 1);
+          }}
+        />
         <DrawHelp editor={editor} question={QUESTION} />
       </div>
       <aside className="rail">
@@ -169,7 +247,7 @@ export function App() {
                 setEnded(false);
                 setJudgement(null);
                 setJudgementError(null);
-                setRemaining(DURATION_SEC);
+                setRemaining(DEFAULT_REMAINING);
                 void start();
               }}
             >
@@ -202,13 +280,13 @@ export function App() {
           <div>
             <h1>Transcript</h1>
             <ol className="transcript">
-              {lines.slice(-8).map((line, i) => (
+              {lines.slice(-30).map((line, i) => (
                 <li key={`${i}-${line}`}>{line}</li>
               ))}
             </ol>
           </div>
         ) : null}
-        <p className="meta">Headphones recommended. Room {roomId.slice(0, 8)}</p>
+        <p className="meta">Headphones recommended. Local {roomId}</p>
       </aside>
     </div>
   );

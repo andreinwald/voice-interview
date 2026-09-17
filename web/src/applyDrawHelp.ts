@@ -91,7 +91,7 @@ export function applyDrawHelp(editor: Editor, help: DrawHelpResult): number {
         props: {
           start: { x: fromBounds.midX, y: fromBounds.midY },
           end: { x: toBounds.midX, y: toBounds.midY },
-          ...(edge.label ? { richText: toRichText(edge.label) } : {}),
+          ...(edge.label ? { text: edge.label } : {}),
         },
       });
       editor.createBinding({

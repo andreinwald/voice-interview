@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tldraw, type Editor } from "tldraw";
 import "tldraw/tldraw.css";
 import { DrawHelp } from "./DrawHelp";
-import { getRoomId, useLive } from "./useLive";
+import { getRoomId, resetRoomId, useLive } from "./useLive";
 import { emptyScene, tldrawToScene } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
 
@@ -15,24 +15,102 @@ function formatTime(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function clearBoard(editor: Editor | null) {
+  if (!editor) return;
+  const ids = [...editor.getCurrentPageShapeIds()];
+  if (ids.length) editor.deleteShapes(ids);
+}
+
 export function App() {
-  const roomId = useMemo(() => getRoomId(), []);
+  const [roomId, setRoomId] = useState(() => getRoomId());
   const [editor, setEditor] = useState<Editor | null>(null);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [remaining, setRemaining] = useState(DURATION_SEC);
-  const { status, error, lines, start, hangup } = useLive(() =>
-    editor ? tldrawToScene(editor, new Map()) : emptyScene(),
+  const [ended, setEnded] = useState(false);
+  const [judging, setJudging] = useState(false);
+  const [judgement, setJudgement] = useState<{ score: number; verdict: string } | null>(
+    null,
   );
-  const live = status === "live" || status === "connecting";
+  const [judgementError, setJudgementError] = useState<string | null>(null);
+  const judgementReq = useRef(0);
+  const endingRef = useRef(false);
+  const { status, error, lines, paused, start, hangup, setTalkPaused } = useLive(
+    () => (editor ? tldrawToScene(editor, new Map()) : emptyScene()),
+    roomId,
+  );
+  const inSession = status === "live" || status === "connecting";
+  const canPause = status === "live";
 
-  useSceneSync(editor, roomId, live, setSyncedAt);
+  useSceneSync(editor, roomId, status === "live", setSyncedAt);
 
   useEffect(() => {
-    if (status !== "live") return;
-    setRemaining(DURATION_SEC);
+    if (status !== "live" || paused || ended) return;
     const t = setInterval(() => setRemaining((n) => n - 1), 1000);
     return () => clearInterval(t);
-  }, [status]);
+  }, [status, paused, ended]);
+
+  const endInterview = async () => {
+    if (ended || judging || endingRef.current) return;
+    if (status !== "live") {
+      hangup();
+      return;
+    }
+    endingRef.current = true;
+    const elapsedSec = Math.max(0, DURATION_SEC - remaining);
+    const scene = editor ? tldrawToScene(editor, new Map()) : emptyScene();
+    const transcript = lines.join("\n");
+    hangup();
+    setEnded(true);
+    setJudging(true);
+    setJudgement(null);
+    setJudgementError(null);
+    const reqId = ++judgementReq.current;
+    try {
+      const res = await fetch("/judgement", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: QUESTION,
+          transcript,
+          scene,
+          elapsedSec,
+        }),
+      });
+      const text = await res.text();
+      if (reqId !== judgementReq.current) return;
+      if (!res.ok) throw new Error(text || `Judgement failed (${res.status})`);
+      setJudgement(JSON.parse(text) as { score: number; verdict: string });
+    } catch (err) {
+      if (reqId !== judgementReq.current) return;
+      setJudgementError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (reqId === judgementReq.current) setJudging(false);
+    }
+  };
+
+  useEffect(() => {
+    if (status === "live" && remaining <= 0 && !ended) {
+      void endInterview();
+    }
+    // endInterview closes over remaining/lines; only auto-fire on the zero tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remaining, status, ended]);
+
+  const startAgain = async () => {
+    hangup();
+    judgementReq.current += 1;
+    endingRef.current = false;
+    setEnded(false);
+    setJudging(false);
+    setJudgement(null);
+    setJudgementError(null);
+    setSyncedAt(null);
+    setRemaining(DURATION_SEC);
+    clearBoard(editor);
+    const next = resetRoomId();
+    setRoomId(next);
+    await start(next);
+  };
 
   return (
     <div className="app">
@@ -51,31 +129,62 @@ export function App() {
         </div>
         <div className="status">
           <h1>Status</h1>
-          {status}
+          {ended ? "ended" : paused ? "paused" : status}
         </div>
         <div className="actions">
-          <button type="button" onClick={() => void start()} disabled={live}>
-            Start interview
-          </button>
+          {ended ? (
+            <button type="button" onClick={() => void startAgain()}>
+              Start again
+            </button>
+          ) : inSession ? (
+            <button
+              type="button"
+              onClick={() => void endInterview()}
+              disabled={judging}
+            >
+              End interview
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setEnded(false);
+                setJudgement(null);
+                setJudgementError(null);
+                setRemaining(DURATION_SEC);
+                void start();
+              }}
+            >
+              Start interview
+            </button>
+          )}
           <button
             type="button"
             className="secondary"
-            onClick={hangup}
-            disabled={status === "idle"}
+            onClick={() => setTalkPaused(!paused)}
+            disabled={!canPause || ended}
           >
-            Hang up
+            {paused ? "Continue talk" : "Pause talk"}
           </button>
         </div>
         {error ? <div className="error">{error}</div> : null}
+        {judging ? <div className="sync">Writing judgement…</div> : null}
+        {ended && judgementError ? <div className="error">{judgementError}</div> : null}
+        {ended && judgement ? (
+          <div>
+            <h1>Judgement</h1>
+            <div className="timer score">{judgement.score}/10</div>
+            <p className="question">{judgement.verdict}</p>
+          </div>
+        ) : null}
         <div className="sync">
-          board synced{" "}
-          {syncedAt ? syncedAt.toLocaleTimeString() : "—"}
+          board synced {syncedAt ? syncedAt.toLocaleTimeString() : "—"}
         </div>
         {lines.length > 0 ? (
           <div>
             <h1>Transcript</h1>
             <ol className="transcript">
-              {lines.map((line, i) => (
+              {lines.slice(-8).map((line, i) => (
                 <li key={`${i}-${line}`}>{line}</li>
               ))}
             </ol>

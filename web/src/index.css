@@ -17,7 +17,7 @@ body,
 
 .app {
   display: grid;
-  grid-template-columns: 1fr 320px;
+  grid-template-columns: 1fr 380px;
   height: 100%;
 }
 
@@ -95,7 +95,8 @@ body,
   padding: 16px;
   background: #fff;
   border-left: 1px solid #e4e4e7;
-  overflow: auto;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .rail h1 {
@@ -160,13 +161,31 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.transcript-wrap {
+  flex: 1;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .transcript {
   margin: 0;
-  padding-left: 16px;
-  font-size: 12px;
-  color: #52525b;
-  max-height: 220px;
+  padding: 8px 8px 8px 24px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #3f3f46;
+  flex: 1;
   overflow: auto;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.transcript-empty {
+  color: #a1a1aa;
+  list-style: none;
+  margin-left: -16px;
 }
 
 .error {

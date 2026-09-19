@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Editor } from "tldraw";
-import { tldrawToScene } from "./tldrawToScene";
+import { tldrawToScene, type Pointing } from "./tldrawToScene";
 
 const DEBOUNCE_MS = 250;
 
@@ -9,6 +9,7 @@ export function useSceneSync(
   roomId: string,
   enabled: boolean,
   onSynced: (at: Date) => void,
+  pointing: Pointing | null,
 ) {
   const lastEdited = useRef(new Map<string, number>());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -19,10 +20,10 @@ export function useSceneSync(
     const res = await fetch(`/scene/${encodeURIComponent(roomId)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(scene),
+      body: JSON.stringify(pointing ? { ...scene, pointing } : scene),
     });
     if (res.ok) onSynced(new Date());
-  }, [editor, onSynced, roomId]);
+  }, [editor, onSynced, pointing, roomId]);
 
   useEffect(() => {
     if (!editor) return;

@@ -2,16 +2,23 @@ import WebSocket from "ws";
 
 export type SceneNode = { id: string; kind?: string; label: string };
 export type SceneEdge = { from: string; to: string; label?: string };
-export type Scene = { nodes: SceneNode[]; edges: SceneEdge[] };
+export type Pointing = { id: string; kind: string; label: string };
+export type Scene = {
+  nodes: SceneNode[];
+  edges: SceneEdge[];
+  pointing?: Pointing | null;
+};
 
 export const LIVE_INSTRUCTIONS = `You are a terse staff interviewer for a system-design whiteboard.
 You cannot see the board yourself. Never say you cannot see the drawing until get_scene has run.
 After the candidate mentions the design or the board, delegate so the backend calls get_scene.
+If get_scene.pointing is set, "this" / "that" refers to that box or arrow — name its label.
 Do not invent architecture. Do not coach. Say at most two sentences.`;
 
 export const TERRA_INSTRUCTIONS = `You interview from the whiteboard JSON returned by get_scene.
 Always call get_scene before you speak about the design.
 If nodes is empty, say the board is blank and ask for labeled boxes and arrows.
+If pointing is set, the candidate indicated that box or arrow with "this"/"that"; name that label when you follow up.
 If nodes exist, name the labels and connections you received, then probe bottlenecks, SPOFs, and numbers.
 Never complete the design for them. Speak two short sentences.`;
 
@@ -31,7 +38,7 @@ export const GET_SCENE_TOOL = {
   type: "function" as const,
   name: "get_scene",
   description:
-    "Read the candidate's current whiteboard as boxes, sketches, and arrows. Call before any technical follow-up.",
+    "Read the candidate's current whiteboard as boxes, sketches, and arrows. Includes pointing when they said this/that at a shape. Call before any technical follow-up.",
   parameters: {
     type: "object",
     properties: {},
@@ -166,6 +173,7 @@ export function attachGetScene(
         scene.nodes.length,
         "edges",
         scene.edges.length,
+        scene.pointing ? `pointing ${scene.pointing.label}` : "",
       );
       ws.send(
         JSON.stringify({

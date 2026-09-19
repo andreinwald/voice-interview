@@ -1,9 +1,11 @@
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
-import type { Scene } from "./tldrawToScene";
+import type { Pointing, Scene } from "./tldrawToScene";
+import { formatPointing } from "./tldrawToScene";
 
 export type LiveStatus = "idle" | "connecting" | "live" | "paused" | "error";
 
 const MAX_TRANSCRIPT_LINES = 500;
+const DEIXIS = /\b(this|that|these|those|here|there)\b/i;
 
 export type StartLiveOpts = {
   roomId?: string;
@@ -14,6 +16,11 @@ export type StartLiveOpts = {
 export type LiveRestore = {
   lines?: string[];
   status?: LiveStatus;
+};
+
+export type LiveExtras = {
+  getPointing?: () => Pointing | null;
+  onPointing?: (pointing: Pointing) => void;
 };
 
 type UseLive = {
@@ -53,6 +60,7 @@ export function useLive(
   getScene: () => Scene,
   roomId: string,
   restore?: LiveRestore,
+  extras?: LiveExtras,
 ): UseLive {
   const [status, setStatus] = useState<LiveStatus>(restore?.status ?? "idle");
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +75,19 @@ export function useLive(
   roomIdRef.current = roomId;
   const getSceneRef = useRef(getScene);
   getSceneRef.current = getScene;
+  const getPointingRef = useRef(extras?.getPointing);
+  getPointingRef.current = extras?.getPointing;
+  const onPointingRef = useRef(extras?.onPointing);
+  onPointingRef.current = extras?.onPointing;
+  const lastPointingRef = useRef<Pointing | null>(null);
+  const lastDeixisAt = useRef(0);
   const seenCallIds = useRef(new Set<string>());
+
+  const sceneWithPointing = () => {
+    const scene = getSceneRef.current();
+    const pointing = lastPointingRef.current;
+    return pointing ? { ...scene, pointing } : scene;
+  };
 
   const closeSession = useCallback(() => {
     dcRef.current?.close();
@@ -116,7 +136,10 @@ export function useLive(
     setError(null);
     setStatus("connecting");
     setResuming(!!options.keepTranscript);
-    if (!options.keepTranscript) setLines([]);
+    if (!options.keepTranscript) {
+      setLines([]);
+      lastPointingRef.current = null;
+    }
     seenCallIds.current.clear();
     closeSession();
 
@@ -163,7 +186,20 @@ export function useLive(
           if (!text) return;
           const who =
             rec.type === "session.input_transcript.delta" ? "You" : "Interviewer";
-          setLines((prev) => [...prev, `${who}: ${text}`].slice(-MAX_TRANSCRIPT_LINES));
+          let line = `${who}: ${text}`;
+          if (who === "You" && DEIXIS.test(text)) {
+            const now = Date.now();
+            if (now - lastDeixisAt.current > 800) {
+              const pointed = getPointingRef.current?.() ?? null;
+              if (pointed) {
+                lastDeixisAt.current = now;
+                lastPointingRef.current = pointed;
+                onPointingRef.current?.(pointed);
+                line = `${who}: ${text}  → pointing at ${formatPointing(pointed)}`;
+              }
+            }
+          }
+          setLines((prev) => [...prev, line].slice(-MAX_TRANSCRIPT_LINES));
         }
         if (rec?.type === "error") {
           console.error("live data-channel error", event);
@@ -172,7 +208,7 @@ export function useLive(
           const callId = extractGetSceneCall(nested);
           if (!callId || seenCallIds.current.has(callId)) continue;
           seenCallIds.current.add(callId);
-          replyGetScene(dc, callId, getSceneRef.current());
+          replyGetScene(dc, callId, sceneWithPointing());
         }
       });
 
@@ -228,7 +264,15 @@ export function useLive(
 function replyGetScene(dc: RTCDataChannel, callId: string, scene: Scene): void {
   if (dc.readyState !== "open") return;
   const output = JSON.stringify(scene);
-  console.log("get_scene", callId, "nodes", scene.nodes.length, "edges", scene.edges.length);
+  console.log(
+    "get_scene",
+    callId,
+    "nodes",
+    scene.nodes.length,
+    "edges",
+    scene.edges.length,
+    scene.pointing ? `pointing ${scene.pointing.label}` : "",
+  );
   dc.send(
     JSON.stringify({
       type: "response.item.create",

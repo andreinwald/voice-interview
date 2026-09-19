@@ -68,7 +68,20 @@ app.put("/scene/:roomId", (req, res) => {
     res.status(400).json({ error: "nodes and edges must be arrays" });
     return;
   }
-  const scene: Scene = { nodes: body.nodes, edges: body.edges };
+  const pointingBody = (body as { pointing?: { id?: unknown; kind?: unknown; label?: unknown } })
+    .pointing;
+  const pointing =
+    pointingBody &&
+    typeof pointingBody.id === "string" &&
+    typeof pointingBody.kind === "string" &&
+    typeof pointingBody.label === "string"
+      ? { id: pointingBody.id, kind: pointingBody.kind, label: pointingBody.label }
+      : undefined;
+  const scene: Scene = {
+    nodes: body.nodes,
+    edges: body.edges,
+    ...(pointing ? { pointing } : {}),
+  };
   scenes.set(roomId, scene);
   res.json({ ok: true, nodes: scene.nodes.length, edges: scene.edges.length });
 });

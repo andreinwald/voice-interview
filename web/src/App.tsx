@@ -13,7 +13,7 @@ import {
   type StoredInterview,
 } from "./interviewIdb";
 import { buildResumeBrief } from "./resumeBrief";
-import { emptyScene, tldrawToScene } from "./tldrawToScene";
+import { emptyScene, pointingAt, tldrawToScene, type Pointing } from "./tldrawToScene";
 import { useSceneSync } from "./useSceneSync";
 
 const QUESTION = "Design a URL shortener for 100M new links/day.";
@@ -64,20 +64,50 @@ function InterviewApp({ boot }: { boot: StoredInterview }) {
   const endingRef = useRef(false);
   const persistReady = useRef(!boot.drawing);
   const saveGen = useRef(0);
+  const hoverRef = useRef<Pointing | null>(null);
+  const [pointing, setPointing] = useState<Pointing | null>(null);
+  const transcriptRef = useRef<HTMLOListElement | null>(null);
+  const stickTranscript = useRef(true);
 
   const { status, error, lines, resuming, start, hangup, pauseTalk } = useLive(
-    () => (editor ? tldrawToScene(editor, new Map()) : emptyScene()),
+    () => {
+      const scene = editor ? tldrawToScene(editor, new Map()) : emptyScene();
+      return pointing ? { ...scene, pointing } : scene;
+    },
     roomId,
     {
       lines: boot.lines,
       status: boot.phase === "active" ? "paused" : "idle",
+    },
+    {
+      getPointing: () => {
+        if (editor) hoverRef.current = pointingAt(editor);
+        return hoverRef.current;
+      },
+      onPointing: setPointing,
     },
   );
   const paused = status === "paused";
   const inSession = status === "live" || status === "connecting" || paused;
   const canToggleTalk = (status === "live" || paused) && !ended && !resuming;
 
-  useSceneSync(editor, roomId, status === "live" || paused, setSyncedAt);
+  useSceneSync(editor, roomId, status === "live" || paused, setSyncedAt, pointing);
+
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || !stickTranscript.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [lines]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const track = () => {
+      hoverRef.current = pointingAt(editor);
+    };
+    const container = editor.getContainer();
+    container.addEventListener("pointermove", track);
+    return () => container.removeEventListener("pointermove", track);
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;
@@ -178,6 +208,8 @@ function InterviewApp({ boot }: { boot: StoredInterview }) {
     setSyncedAt(null);
     setRemaining(DEFAULT_REMAINING);
     setEditor(null);
+    setPointing(null);
+    hoverRef.current = null;
     setRoomId(next.id);
     await start(next.id);
   };
@@ -276,16 +308,26 @@ function InterviewApp({ boot }: { boot: StoredInterview }) {
         <div className="sync">
           board synced {syncedAt ? syncedAt.toLocaleTimeString() : "—"}
         </div>
-        {lines.length > 0 ? (
-          <div>
-            <h1>Transcript</h1>
-            <ol className="transcript">
-              {lines.slice(-30).map((line, i) => (
+        <div className="transcript-wrap">
+          <h1>Transcript</h1>
+          <ol
+            className="transcript"
+            ref={transcriptRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickTranscript.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
+          >
+            {lines.length === 0 ? (
+              <li className="transcript-empty">Conversation will appear here.</li>
+            ) : (
+              lines.map((line, i) => (
                 <li key={`${i}-${line}`}>{line}</li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
+              ))
+            )}
+          </ol>
+        </div>
         <p className="meta">Headphones recommended. Local {roomId}</p>
       </aside>
     </div>

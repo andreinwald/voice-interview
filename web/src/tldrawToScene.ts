@@ -16,7 +16,12 @@ export type SceneNode = {
   h?: number;
 };
 export type SceneEdge = { from: string; to: string; label?: string };
-export type Scene = { nodes: SceneNode[]; edges: SceneEdge[] };
+export type Pointing = { id: string; kind: string; label: string };
+export type Scene = {
+  nodes: SceneNode[];
+  edges: SceneEdge[];
+  pointing?: Pointing | null;
+};
 
 const MAX_NODES = 80;
 const NODE_TYPES = new Set([
@@ -53,6 +58,41 @@ function kindOf(shape: TLShape): string {
 
 export function emptyScene(): Scene {
   return { nodes: [], edges: [] };
+}
+
+export function pointingAt(editor: Editor): Pointing | null {
+  const hovered = editor.getHoveredShape();
+  const shape =
+    hovered ??
+    editor.getShapeAtPoint(editor.inputs.currentPagePoint, {
+      hitInside: true,
+      hitLabels: true,
+      margin: 8,
+    });
+  if (!shape) return null;
+  if (editor.isShapeOfType<TLArrowShape>(shape, "arrow")) {
+    const bindings = getArrowBindings(editor, shape);
+    const from = bindings.start?.toId ? editor.getShape(bindings.start.toId) : undefined;
+    const to = bindings.end?.toId ? editor.getShape(bindings.end.toId) : undefined;
+    const fromLabel = from ? (shapeLabel(editor, from) ?? kindOf(from)) : "?";
+    const toLabel = to ? (shapeLabel(editor, to) ?? kindOf(to)) : "?";
+    const arrowLabel = shapeLabel(editor, shape);
+    return {
+      id: shape.id,
+      kind: "arrow",
+      label: arrowLabel ? `${arrowLabel} (${fromLabel} → ${toLabel})` : `${fromLabel} → ${toLabel}`,
+    };
+  }
+  const kind = kindOf(shape);
+  return {
+    id: shape.id,
+    kind,
+    label: shapeLabel(editor, shape) ?? kind,
+  };
+}
+
+export function formatPointing(p: Pointing): string {
+  return `${p.label} [${p.kind}]`;
 }
 
 export function tldrawToScene(
